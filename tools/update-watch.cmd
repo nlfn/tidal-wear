@@ -19,9 +19,10 @@ rem --- Find adb ---
 set "ADB="
 where adb >nul 2>nul && set "ADB=adb"
 if not defined ADB if exist "C:\platform-tools\adb.exe" set "ADB=C:\platform-tools\adb.exe"
+if not defined ADB if exist "%ProgramFiles%\platform-tools\adb.exe" set "ADB=%ProgramFiles%\platform-tools\adb.exe"
 if not defined ADB if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" set "ADB=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"
 if not defined ADB (
-    echo Could not find adb. Put platform-tools in C:\platform-tools
+    echo Could not find adb. Put platform-tools in C:\platform-tools or C:\Program Files\platform-tools
     echo Download: https://developer.android.com/tools/releases/platform-tools
     goto :fail
 )
@@ -29,7 +30,7 @@ if not defined ADB (
 rem --- Find gh ---
 set "GH="
 where gh >nul 2>nul && set "GH=gh"
-if not defined GH if exist "C:\Program Files\GitHub CLI\gh.exe" set "GH=C:\Program Files\GitHub CLI\gh.exe"
+if not defined GH if exist "%ProgramFiles%\GitHub CLI\gh.exe" set "GH=%ProgramFiles%\GitHub CLI\gh.exe"
 if not defined GH (
     echo Could not find GitHub CLI. Install it from https://cli.github.com and run: gh auth login
     goto :fail

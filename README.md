@@ -49,7 +49,7 @@ Download `tools/update-watch.cmd` from this repo (open it on GitHub, then the do
 3. asks for the watch's Wireless debugging IP:port (and remembers it in `watch-address.txt` next to the script),
 4. runs `adb connect` and `adb install -r`. If the watch is not paired yet, it offers to run `adb pair`.
 
-It looks for adb on your PATH, then in `C:\platform-tools`.
+It looks for adb on your PATH, then in `C:\platform-tools` and `C:\Program Files\platform-tools`, and for gh on your PATH or in `C:\Program Files\GitHub CLI`.
 
 Every build is signed with the same debug key (`app/debug.keystore`), so updates install over the old version and keep you signed in. The first update after 0.1.0 needs one uninstall because 0.1.0 used a random key; the script offers to do that.
 
