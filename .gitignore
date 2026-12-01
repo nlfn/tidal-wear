@@ -2,6 +2,8 @@
 local.properties
 *.jks
 *.keystore
+# Exception: shared debug key so every build can update the last one (not a release key)
+!app/debug.keystore
 
 # Build output
 .gradle/

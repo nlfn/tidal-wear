@@ -9,6 +9,8 @@ import androidx.wear.phone.interactions.authentication.OAuthResponse
 import androidx.wear.phone.interactions.authentication.RemoteAuthClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -39,6 +41,8 @@ class TidalAuth(
     private val http: OkHttpClient,
 ) {
     class AuthException(message: String) : Exception(message)
+
+    private val refreshLock = Mutex()
 
     /** Opens login on the phone, waits for the result, then exchanges the code for tokens. */
     suspend fun signInOnPhone() {
@@ -87,10 +91,16 @@ class TidalAuth(
         )
     }
 
-    /** Returns a valid access token, refreshing it if it is about to expire. */
-    suspend fun validAccessToken(): String {
+    /**
+     * Returns a valid access token, refreshing it if it is about to expire
+     * (or always, when [forceRefresh] is true). Safe to call from several
+     * coroutines at once: only one refresh runs at a time.
+     */
+    suspend fun validAccessToken(forceRefresh: Boolean = false): String = refreshLock.withLock {
         val current = tokens.accessToken
-        if (current != null && System.currentTimeMillis() < tokens.expiresAt - 60_000) return current
+        if (!forceRefresh && current != null && System.currentTimeMillis() < tokens.expiresAt - 60_000) {
+            return@withLock current
+        }
         val refresh = tokens.refreshToken ?: throw AuthException("Not signed in.")
         exchange(
             FormBody.Builder()
@@ -99,7 +109,7 @@ class TidalAuth(
                 .add("refresh_token", refresh)
                 .build()
         )
-        return tokens.accessToken ?: throw AuthException("Token refresh returned no access token.")
+        tokens.accessToken ?: throw AuthException("Token refresh returned no access token.")
     }
 
     fun signOut() = tokens.clear()
@@ -153,6 +163,9 @@ class TidalAuth(
             tokens.accessToken = json.getString("access_token")
             json.optString("refresh_token").takeIf { it.isNotEmpty() }?.let { tokens.refreshToken = it }
             tokens.expiresAt = System.currentTimeMillis() + json.optLong("expires_in", 3600L) * 1000L
+            json.optString("user_id").takeIf { it.isNotEmpty() }?.let { tokens.userId = it }
+            json.optString("scope").takeIf { it.isNotEmpty() }?.let { tokens.grantedScopes = it }
+            if (body.size > 0 && body.value(0) == "authorization_code") tokens.requestedScopes = SCOPES
         }
     }
 
@@ -160,7 +173,11 @@ class TidalAuth(
         const val AUTHORIZE_URL = "https://login.tidal.com/authorize"
         const val TOKEN_URL = "https://auth.tidal.com/v1/oauth2/token"
 
-        /** Must match scopes enabled for the app in the TIDAL developer dashboard. */
-        const val SCOPES = "user.read collection.read"
+        /**
+         * Must match scopes enabled for the app in the TIDAL developer dashboard.
+         * "playback" is needed for full-length streaming. Changing this string makes
+         * the app ask the user to sign in again.
+         */
+        const val SCOPES = "user.read collection.read playback"
     }
 }

@@ -10,6 +10,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // TrueTime, used internally by the TIDAL Player SDK
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "tidal-wear"

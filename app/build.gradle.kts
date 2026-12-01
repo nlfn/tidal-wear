@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
@@ -12,7 +13,7 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val appVersionName = "0.1.0"
+val appVersionName = "0.2.0"
 
 val tidalClientId: String =
     (localProps.getProperty("TIDAL_CLIENT_ID") ?: System.getenv("TIDAL_CLIENT_ID") ?: "").trim()
@@ -25,9 +26,20 @@ android {
         applicationId = "io.github.nlfn.tidalwear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = appVersionName
         buildConfigField("String", "TIDAL_CLIENT_ID", "\"$tidalClientId\"")
+    }
+
+    // One fixed debug key (committed, like Android's standard debug key) so every
+    // CI build installs over the previous one. It is NOT a release/Play Store key.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -40,12 +52,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -63,7 +78,12 @@ dependencies {
 
     implementation("androidx.wear.compose:compose-material:1.4.1")
     implementation("androidx.wear.compose:compose-foundation:1.4.1")
+    implementation("androidx.wear.compose:compose-navigation:1.4.1")
     implementation("androidx.wear:wear-phone-interactions:1.0.1")
+
+    // TIDAL Player SDK (full-length playback with a user login) and the media session around it
+    implementation("com.tidal.sdk:player:0.0.78")
+    implementation("androidx.media3:media3-session:1.5.0")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.1")

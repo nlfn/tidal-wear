@@ -1,62 +1,144 @@
 package io.github.nlfn.tidalwear
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Button
+import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Lets the playback notification (and the watch's media controls) show up.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             MaterialTheme {
-                val state by vm.state.collectAsStateWithLifecycle()
-                App(
-                    state = state,
-                    onSignIn = vm::signIn,
-                    onRetry = vm::loadAlbums,
-                    onSignOut = vm::signOut,
-                )
+                AppNavigation(vm)
             }
         }
     }
 }
 
+private object Routes {
+    const val HOME = "home"
+    const val ALBUM = "album/{id}"
+    const val PLAYER = "player"
+    const val OUTPUT = "output"
+    fun album(id: String) = "album/$id"
+}
+
 @Composable
-private fun App(
+private fun AppNavigation(vm: MainViewModel) {
+    val nav = rememberSwipeDismissableNavController()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
+
+    SwipeDismissableNavHost(navController = nav, startDestination = Routes.HOME) {
+        composable(Routes.HOME) {
+            HomeScreen(
+                state = state,
+                nowPlaying = nowPlaying,
+                onSignIn = vm::signIn,
+                onRetry = vm::loadAlbums,
+                onSignOut = vm::signOut,
+                onOpenAlbum = { nav.navigate(Routes.album(it.id)) },
+                onOpenPlayer = { nav.navigate(Routes.PLAYER) },
+            )
+        }
+        composable(Routes.ALBUM) { entry ->
+            val albumId = entry.arguments?.getString("id").orEmpty()
+            LaunchedEffect(albumId) { vm.loadTracks(albumId) }
+            val tracks by vm.tracks.collectAsStateWithLifecycle()
+            AlbumScreen(
+                state = tracks,
+                onRetry = { vm.loadTracks(albumId, force = true) },
+                onPlay = { album, list, index ->
+                    if (vm.playAlbum(album, list, index)) nav.navigate(Routes.PLAYER)
+                    else nav.navigate(Routes.OUTPUT)
+                },
+            )
+        }
+        composable(Routes.PLAYER) {
+            NowPlayingScreen(
+                nowPlaying = nowPlaying,
+                onPlayPause = vm::togglePlayPause,
+                onNext = vm::next,
+                onPrevious = vm::previous,
+            )
+        }
+        composable(Routes.OUTPUT) {
+            OutputScreen(
+                onContinue = {
+                    vm.resumePendingPlay()
+                    nav.popBackStack()
+                    nav.navigate(Routes.PLAYER)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
     state: UiState,
+    nowPlaying: NowPlaying,
     onSignIn: () -> Unit,
     onRetry: () -> Unit,
     onSignOut: () -> Unit,
+    onOpenAlbum: (Album) -> Unit,
+    onOpenPlayer: () -> Unit,
 ) {
     when (state) {
         UiState.SignedOut -> Message(
@@ -75,22 +157,42 @@ private fun App(
             body = state.message,
             action = if (state.canRetry) "Retry" to onRetry else "Sign in" to onSignIn,
         )
-        is UiState.Albums -> AlbumList(state.albums, onRetry, onSignOut)
+        is UiState.Albums -> AlbumList(state.albums, nowPlaying, onOpenAlbum, onOpenPlayer, onRetry, onSignOut)
     }
 }
 
 @Composable
-private fun AlbumList(albums: List<Album>, onRefresh: () -> Unit, onSignOut: () -> Unit) {
+private fun AlbumList(
+    albums: List<Album>,
+    nowPlaying: NowPlaying,
+    onOpenAlbum: (Album) -> Unit,
+    onOpenPlayer: () -> Unit,
+    onRefresh: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     val listState = rememberScalingLazyListState()
     Scaffold(
         timeText = { TimeText() },
         positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
     ) {
-        ScalingLazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = listState,
-        ) {
+        ScalingLazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
             item { ListHeader { Text("Recent favorites") } }
+            if (nowPlaying.hasMedia) {
+                item {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onOpenPlayer,
+                        icon = {
+                            Icon(
+                                if (nowPlaying.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text("Now playing", maxLines = 1) },
+                        secondaryLabel = { Text(nowPlaying.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
             if (albums.isEmpty()) {
                 item {
                     Text(
@@ -103,7 +205,7 @@ private fun AlbumList(albums: List<Album>, onRefresh: () -> Unit, onSignOut: () 
             items(albums, key = { it.id }) { album ->
                 Chip(
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { /* Playback comes in a later milestone */ },
+                    onClick = { onOpenAlbum(album) },
                     colors = ChipDefaults.secondaryChipColors(),
                     label = { Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = album.artist?.let {
@@ -124,6 +226,138 @@ private fun AlbumList(albums: List<Album>, onRefresh: () -> Unit, onSignOut: () 
 }
 
 @Composable
+private fun AlbumScreen(
+    state: TracksState,
+    onRetry: () -> Unit,
+    onPlay: (Album, List<Track>, Int) -> Unit,
+) {
+    when (state) {
+        TracksState.Loading -> Message(title = "Loading", body = "Fetching tracks...", showSpinner = true)
+        is TracksState.Error -> Message(title = "Could not load album", body = state.message, action = "Retry" to onRetry)
+        is TracksState.Loaded -> {
+            val listState = rememberScalingLazyListState()
+            Scaffold(
+                timeText = { TimeText() },
+                positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
+            ) {
+                ScalingLazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+                    item {
+                        ListHeader {
+                            Text(state.album.title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                    if (state.tracks.isEmpty()) {
+                        item { Text("No playable tracks.", textAlign = TextAlign.Center) }
+                    } else {
+                        item {
+                            Chip(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { onPlay(state.album, state.tracks, 0) },
+                                icon = { Icon(PlayerIcons.Play, contentDescription = null) },
+                                label = { Text("Play album") },
+                            )
+                        }
+                    }
+                    itemsIndexed(state.tracks) { i, track ->
+                        Chip(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onPlay(state.album, state.tracks, i) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            label = { Text("${track.trackNumber}. ${track.title}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = track.durationMs?.let { ms -> { Text(formatDuration(ms)) } },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingScreen(
+    nowPlaying: NowPlaying,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+) {
+    Scaffold(timeText = { TimeText() }) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                nowPlaying.title.ifEmpty { "Nothing playing" },
+                style = MaterialTheme.typography.title3,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                nowPlaying.error ?: nowPlaying.artist,
+                style = MaterialTheme.typography.body2,
+                color = if (nowPlaying.error != null) MaterialTheme.colors.error else MaterialTheme.colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = onPrevious,
+                    modifier = Modifier.size(ButtonDefaults.SmallButtonSize),
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                ) { Icon(PlayerIcons.Previous, contentDescription = "Previous") }
+                Box(contentAlignment = Alignment.Center) {
+                    Button(onClick = onPlayPause, modifier = Modifier.size(ButtonDefaults.LargeButtonSize)) {
+                        Icon(
+                            if (nowPlaying.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+                            contentDescription = if (nowPlaying.isPlaying) "Pause" else "Play",
+                        )
+                    }
+                    if (nowPlaying.isBuffering) {
+                        CircularProgressIndicator(modifier = Modifier.size(ButtonDefaults.LargeButtonSize))
+                    }
+                }
+                Button(
+                    onClick = onNext,
+                    modifier = Modifier.size(ButtonDefaults.SmallButtonSize),
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                ) { Icon(PlayerIcons.Next, contentDescription = "Next") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutputScreen(onContinue: () -> Unit) {
+    val context = LocalContext.current
+    Scaffold(timeText = { TimeText() }) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        ) {
+            Text("No headphones", style = MaterialTheme.typography.title3, textAlign = TextAlign.Center)
+            Text(
+                "Connect Bluetooth headphones, then tap Play.",
+                style = MaterialTheme.typography.body2,
+                textAlign = TextAlign.Center,
+            )
+            CompactChip(onClick = { AudioOutput.openBluetoothSettings(context) }, label = { Text("Bluetooth") })
+            CompactChip(
+                onClick = onContinue,
+                label = { Text("Play") },
+                colors = ChipDefaults.secondaryChipColors(),
+            )
+        }
+    }
+}
+
+@Composable
 private fun Message(
     title: String,
     body: String,
@@ -137,8 +371,13 @@ private fun Message(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(title, style = MaterialTheme.typography.title3, textAlign = TextAlign.Center)
-                Text(body, style = MaterialTheme.typography.body2, textAlign = TextAlign.Center, maxLines = 4,
-                    overflow = TextOverflow.Ellipsis)
+                Text(
+                    body,
+                    style = MaterialTheme.typography.body2,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (showSpinner) CircularProgressIndicator()
                 if (action != null) {
                     Chip(onClick = action.second, label = { Text(action.first) })
@@ -146,4 +385,9 @@ private fun Message(
             }
         }
     }
+}
+
+private fun formatDuration(ms: Long): String {
+    val total = ms / 1000
+    return "%d:%02d".format(total / 60, total % 60)
 }

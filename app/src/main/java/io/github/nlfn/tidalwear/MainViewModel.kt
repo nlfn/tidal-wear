@@ -1,13 +1,20 @@
 package io.github.nlfn.tidalwear
 
 import android.app.Application
+import android.content.ComponentName
+import androidx.core.content.ContextCompat
+import androidx.core.os.bundleOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 sealed interface UiState {
     data object SignedOut : UiState
@@ -17,23 +24,67 @@ sealed interface UiState {
     data class Error(val message: String, val canRetry: Boolean) : UiState
 }
 
+sealed interface TracksState {
+    data object Loading : TracksState
+    data class Loaded(val album: Album, val tracks: List<Track>) : TracksState
+    data class Error(val message: String) : TracksState
+}
+
+data class NowPlaying(
+    val hasMedia: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val error: String? = null,
+)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
-    private val tokens = TokenStore(app)
-    private val auth = TidalAuth(app, tokens, http)
-    private val api = TidalApi(auth, http)
+    private val tidal = app as TidalWearApp
+    private val tokens = tidal.tokens
+    private val auth = tidal.auth
+    private val api = tidal.api
 
     private val _state = MutableStateFlow<UiState>(
         if (tokens.isSignedIn) UiState.Loading else UiState.SignedOut
     )
     val state: StateFlow<UiState> = _state
 
+    private val _tracks = MutableStateFlow<TracksState>(TracksState.Loading)
+    val tracks: StateFlow<TracksState> = _tracks
+    private var tracksFor: String? = null
+
+    private val _nowPlaying = MutableStateFlow(NowPlaying())
+    val nowPlaying: StateFlow<NowPlaying> = _nowPlaying
+
+    /** A play request held while we ask the user to connect headphones. */
+    private var pendingPlay: (() -> Unit)? = null
+
+    // Connection to PlaybackService's media session.
+    private val controllerFuture: ListenableFuture<MediaController> =
+        MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
+            .buildAsync()
+    private var controller: MediaController? = null
+    private val controllerActions = mutableListOf<(MediaController) -> Unit>()
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = refreshNowPlaying(player)
+    }
+
     init {
         if (tokens.isSignedIn) loadAlbums()
+        controllerFuture.addListener({
+            val c = runCatching { controllerFuture.get() }.getOrNull() ?: return@addListener
+            controller = c
+            c.addListener(playerListener)
+            refreshNowPlaying(c)
+            controllerActions.forEach { it(c) }
+            controllerActions.clear()
+        }, ContextCompat.getMainExecutor(app))
     }
+
+    // ---- Login and favorites ----
 
     fun signIn() {
         _state.value = UiState.WaitingForPhone
@@ -63,7 +114,97 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun signOut() {
+        withController { it.clearMediaItems() }
         auth.signOut()
         _state.value = UiState.SignedOut
+    }
+
+    fun album(id: String): Album? = (state.value as? UiState.Albums)?.albums?.firstOrNull { it.id == id }
+
+    // ---- Album tracks ----
+
+    fun loadTracks(albumId: String, force: Boolean = false) {
+        if (!force && tracksFor == albumId && _tracks.value is TracksState.Loaded) return
+        tracksFor = albumId
+        val album = album(albumId) ?: Album(albumId, "Album", null, null)
+        _tracks.value = TracksState.Loading
+        viewModelScope.launch {
+            _tracks.value = try {
+                TracksState.Loaded(album, api.albumTracks(albumId))
+            } catch (e: Exception) {
+                TracksState.Error(e.message ?: "Could not load tracks.")
+            }
+        }
+    }
+
+    // ---- Playback ----
+
+    /**
+     * Starts playing [tracks] from [startIndex]. Returns false if no Bluetooth
+     * output is connected; the request is then held until [resumePendingPlay].
+     */
+    fun playAlbum(album: Album, tracks: List<Track>, startIndex: Int): Boolean {
+        val action = {
+            val items = tracks.map { t ->
+                MediaItem.Builder()
+                    .setMediaId(t.id)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(t.title)
+                            .setArtist(album.artist)
+                            .setAlbumTitle(album.title)
+                            .setTrackNumber(t.trackNumber)
+                            .setDurationMs(t.durationMs)
+                            .setExtras(bundleOf(TidalSessionPlayer.EXTRA_ALBUM_ID to album.id))
+                            .build()
+                    )
+                    .build()
+            }
+            withController { c ->
+                c.setMediaItems(items, startIndex, 0L)
+                c.prepare()
+                c.play()
+            }
+        }
+        if (!AudioOutput.hasBluetoothOutput(getApplication())) {
+            pendingPlay = action
+            return false
+        }
+        action()
+        return true
+    }
+
+    /** Runs the held play request (after headphones connect, or to use the watch speaker). */
+    fun resumePendingPlay() {
+        pendingPlay?.invoke()
+        pendingPlay = null
+    }
+
+    fun togglePlayPause() = withController { if (it.isPlaying || it.playWhenReady) it.pause() else it.play() }
+    fun next() = withController { it.seekToNext() }
+    fun previous() = withController { it.seekToPrevious() }
+
+    private fun withController(action: (MediaController) -> Unit) {
+        val c = controller
+        if (c != null) action(c) else controllerActions += action
+    }
+
+    private fun refreshNowPlaying(p: Player) {
+        val md = p.mediaMetadata
+        _nowPlaying.value = NowPlaying(
+            hasMedia = p.mediaItemCount > 0,
+            title = md.title?.toString().orEmpty(),
+            artist = md.artist?.toString().orEmpty(),
+            album = md.albumTitle?.toString().orEmpty(),
+            isPlaying = p.playWhenReady && p.playbackState != Player.STATE_ENDED,
+            isBuffering = p.playbackState == Player.STATE_BUFFERING,
+            error = p.playerError?.message,
+        )
+    }
+
+    override fun onCleared() {
+        controller?.removeListener(playerListener)
+        MediaController.releaseFuture(controllerFuture)
+        super.onCleared()
     }
 }

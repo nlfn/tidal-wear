@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -15,6 +16,14 @@ data class Album(
     val title: String,
     val artist: String?,
     val addedAt: String?,
+)
+
+data class Track(
+    val id: String,
+    val title: String,
+    val durationMs: Long?,
+    val volumeNumber: Int,
+    val trackNumber: Int,
 )
 
 /** Minimal client for TIDAL's official JSON:API at openapi.tidal.com/v2. */
@@ -66,6 +75,51 @@ class TidalApi(
         }
     }
 
+    /**
+     * All playable tracks on an album, in album order.
+     * GET /albums/{id}/relationships/items?include=items (follows links.next for long albums)
+     */
+    suspend fun albumTracks(albumId: String): List<Track> {
+        val tracks = mutableListOf<Track>()
+        var url: HttpUrl? = BASE.toHttpUrl().newBuilder()
+            .addPathSegment("albums")
+            .addPathSegment(albumId)
+            .addPathSegments("relationships/items")
+            .addQueryParameter("include", "items")
+            .build()
+        var pages = 0
+        while (url != null && pages < MAX_PAGES) {
+            val doc = get(url)
+            pages++
+
+            val attrsById = mutableMapOf<String, JSONObject>()
+            doc.optJSONArray("included")?.forEachObject { res ->
+                if (res.optString("type") == "tracks") {
+                    res.optJSONObject("attributes")?.let { attrsById[res.getString("id")] = it }
+                }
+            }
+            doc.optJSONArray("data")?.forEachObject { ref ->
+                if (ref.optString("type") != "tracks") return@forEachObject // skip videos
+                val id = ref.getString("id")
+                val attrs = attrsById[id]
+                val meta = ref.optJSONObject("meta")
+                tracks += Track(
+                    id = id,
+                    title = attrs?.optString("title")?.takeIf { it.isNotBlank() } ?: "Track $id",
+                    durationMs = attrs?.optString("duration")?.let { iso ->
+                        runCatching { java.time.Duration.parse(iso).toMillis() }.getOrNull()
+                    },
+                    volumeNumber = meta?.optInt("volumeNumber", 1) ?: 1,
+                    trackNumber = meta?.optInt("trackNumber", tracks.size + 1) ?: (tracks.size + 1),
+                )
+            }
+
+            val next = doc.optJSONObject("links")?.optString("next")?.takeIf { it.isNotEmpty() }
+            url = next?.let { (if (it.startsWith("http")) it else BASE + it).toHttpUrlOrNull() }
+        }
+        return tracks
+    }
+
     /** GET /albums?filter[id]=...&include=artists, returns albumId to "Artist A, Artist B". */
     private suspend fun artistNames(albumIds: List<String>): Map<String, String> {
         val b = BASE.toHttpUrl().newBuilder().addPathSegment("albums").addQueryParameter("include", "artists")
@@ -109,5 +163,6 @@ class TidalApi(
 
     private companion object {
         const val BASE = "https://openapi.tidal.com/v2"
+        const val MAX_PAGES = 10
     }
 }

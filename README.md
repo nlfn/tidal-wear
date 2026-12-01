@@ -2,7 +2,7 @@
 
 A small Wear OS client for TIDAL, built for the Pixel Watch. Written in Kotlin with Jetpack Compose for Wear OS.
 
-**Milestone 1 (this version):** sign in to TIDAL, then see your 10 most recently favorited albums. No playback yet.
+**What it does now (0.2.0):** sign in to TIDAL, see your 10 most recently favorited albums, open one, and play it (full tracks) on Bluetooth headphones with play/pause/next/previous. Playback keeps going with the screen off, and the watch's media controls and headphone buttons work.
 
 ## How login works
 
@@ -20,7 +20,7 @@ Tokens are kept in the app's private storage on the watch and refreshed automati
    ```
 
    This address is fixed by Wear OS: it is always `https://wear.googleapis.com/3p_auth/` followed by the app's package name.
-3. Enable these **scopes**: `user.read` and `collection.read`.
+3. Enable these **scopes**: `user.read`, `collection.read` and `playback`.
 4. Copy the app's **Client ID**. You do not need the client secret.
 
 ## 2. Add the Client ID as a GitHub secret
@@ -38,9 +38,22 @@ Without the secret the build still passes, but the app will say no client ID was
 
 1. Open the **Actions** tab and click the latest green **Build debug APK** run.
 2. Under **Artifacts**, download `tidal-wear-debug-apk`.
-3. Unzip it. Inside is `tidal-wear-0.1.0-debug.apk` (the number is the app version).
+3. Unzip it. Inside is `tidal-wear-0.2.0-debug.apk` (the number is the app version).
 
-## 4. Install on the Pixel Watch with adb
+## Easiest way to update: double-click `tools\update-watch.cmd`
+
+Download `tools/update-watch.cmd` from this repo (open it on GitHub, then the download button), save it anywhere, and double-click it. It:
+
+1. finds the newest successful build with the GitHub CLI (`gh`, signed in with `gh auth login`; Git is not needed),
+2. downloads the APK,
+3. asks for the watch's Wireless debugging IP:port (and remembers it in `watch-address.txt` next to the script),
+4. runs `adb connect` and `adb install -r`. If the watch is not paired yet, it offers to run `adb pair`.
+
+It looks for adb on your PATH, then in `C:\platform-tools`.
+
+Every build is signed with the same debug key (`app/debug.keystore`), so updates install over the old version and keep you signed in. The first update after 0.1.0 needs one uninstall because 0.1.0 used a random key; the script offers to do that.
+
+## 4. Install on the Pixel Watch with adb (manual)
 
 You need `adb` from Android SDK Platform Tools: https://developer.android.com/tools/releases/platform-tools
 
@@ -62,16 +75,16 @@ Enter the 6-digit code. Then use the IP:port shown on the main **Wireless debugg
 ```
 adb connect 192.168.1.50:37099
 adb devices
-adb install -r tidal-wear-0.1.0-debug.apk
+adb install -r tidal-wear-0.2.0-debug.apk
 ```
 
 The app appears on the watch as **Tidal Wear**.
 
-If install fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the new APK was signed with a different debug key (each CI run can use a new one). Remove the old one first:
+If install fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed copy was signed with a different key (only 0.1.0 builds). Remove the old one first:
 
 ```
 adb uninstall io.github.nlfn.tidalwear
-adb install tidal-wear-0.1.0-debug.apk
+adb install tidal-wear-0.2.0-debug.apk
 ```
 
 ## Building locally (optional)
@@ -90,4 +103,6 @@ adb install tidal-wear-0.1.0-debug.apk
 
 - **"Phone login failed: the phone is not connected"**: the watch must be paired with your phone and the phone must be reachable over Bluetooth or Wi-Fi.
 - **TIDAL shows an error about the redirect URI**: check the redirect URI in the dashboard matches the one above exactly, with no trailing slash.
-- **"invalid_scope"**: enable `user.read` and `collection.read` for the app in the dashboard.
+- **"invalid_scope"**: enable `user.read`, `collection.read` and `playback` for the app in the dashboard.
+- **Asked to sign in again after an update**: expected when the app needs a new permission (0.2.0 added `playback`).
+- **"No headphones"**: pair Bluetooth headphones in the watch's Bluetooth settings. "Play" on that screen tries the watch speaker instead, which Wear OS may not allow for music.
