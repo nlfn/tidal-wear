@@ -17,3 +17,8 @@ captures/
 .idea/
 *.iml
 .DS_Store
+
+# Local settings written by tools\update-watch.cmd and collect-log.cmd
+tools/watch-address.txt
+watch-address.txt
+tidal-wear-log-*.txt
