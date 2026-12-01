@@ -38,25 +38,25 @@ if not defined GH (
 
 rem --- Find the newest successful build ---
 echo Looking for the newest successful build...
-set "RUN="
-set "RUNNUM="
-set "CREATED="
-set "TITLE="
-set /a N=0
-rem One value per line (jq keeps the big run id as a plain integer).
-for /f "usebackq delims=" %%a in (`""%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId,number,createdAt,displayTitle --jq ".[0].databaseId,.[0].number,.[0].createdAt,.[0].displayTitle""`) do (
-    set /a N+=1
-    if !N!==1 set "RUN=%%a"
-    if !N!==2 set "RUNNUM=%%a"
-    if !N!==3 set "CREATED=%%a"
-    if !N!==4 set "TITLE=%%a"
-)
-if not defined RUN (
-    echo No successful build found. Are you signed in? Try: gh auth login
+if exist "%WORK%" rmdir /s /q "%WORK%"
+mkdir "%WORK%"
+"%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId,number,createdAt,displayTitle > "%WORK%\run.json"
+if errorlevel 1 (
+    echo Could not list builds. Are you signed in? Try: gh auth login
     goto :fail
 )
-set "LOCALTIME=%CREATED%"
-for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "([datetime]'%CREATED%').ToString('ddd MMM d, yyyy h:mm tt')"`) do set "LOCALTIME=%%t"
+rem Parse the JSON with PowerShell and write the values as SET lines we can CALL.
+powershell -NoProfile -Command "$r = (ConvertFrom-Json ([IO.File]::ReadAllText('%WORK%\run.json')))[0]; $c = $r.createdAt; if ($c -is [datetime]) { $d = $c.ToLocalTime() } else { $d = ([DateTimeOffset]::Parse([string]$c)).LocalDateTime }; $t = [string]$r.displayTitle; foreach ($ch in 34,37,33,38,60,62,94,124) { $t = $t.Replace([string][char]$ch, '') }; $lines = @(('set RUN=' + [string]$r.databaseId), ('set RUNNUM=' + [string]$r.number), ('set LOCALTIME=' + $d.ToString('ddd MMM d, yyyy h:mm tt')), ('set TITLE=' + $t)); [IO.File]::WriteAllLines('%WORK%\runinfo.cmd', $lines)"
+set "RUN="
+set "RUNNUM="
+set "LOCALTIME="
+set "TITLE="
+if exist "%WORK%\runinfo.cmd" call "%WORK%\runinfo.cmd"
+if not defined RUN (
+    echo No successful build found.
+    type "%WORK%\run.json"
+    goto :fail
+)
 echo.
 echo   Build:   #%RUNNUM%
 echo   Built:   %LOCALTIME%
@@ -64,14 +64,13 @@ echo   Change:  !TITLE!
 echo.
 
 rem --- Download the APK ---
-if exist "%WORK%" rmdir /s /q "%WORK%"
-"%GH%" run download %RUN% -R %REPO% -n %ARTIFACT% -D "%WORK%"
+"%GH%" run download %RUN% -R %REPO% -n %ARTIFACT% -D "%WORK%\apk"
 if errorlevel 1 (
     echo Download failed.
     goto :fail
 )
 set "APK="
-for %%f in ("%WORK%\*.apk") do set "APK=%%~f"
+for %%f in ("%WORK%\apk\*.apk") do set "APK=%%~f"
 if not defined APK (
     echo No APK found in the download.
     goto :fail
