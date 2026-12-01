@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
@@ -13,9 +14,11 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.tidal.sdk.player.common.model.AudioQuality
 import com.tidal.sdk.player.common.model.MediaProduct
+import com.tidal.sdk.player.common.model.PreviewReason
 import com.tidal.sdk.player.common.model.ProductType
 import com.tidal.sdk.player.playbackengine.PlaybackEngine
 import com.tidal.sdk.player.playbackengine.model.Event
+import com.tidal.sdk.player.playbackengine.model.PlaybackContext
 import com.tidal.sdk.player.playbackengine.model.PlaybackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,8 @@ class TidalSessionPlayer(
     private var ended = false
     private var error: PlaybackException? = null
     private var nextQueuedId: String? = null
+    /** Shown under the artist when TIDAL serves a 30 second preview instead of the full track. */
+    private var previewNote: String? = null
 
     init {
         // AAC 320 is plenty for a watch and much lighter on Wi-Fi/LTE and battery than FLAC.
@@ -85,8 +90,14 @@ class TidalSessionPlayer(
         }
 
         val playlist = queue.mapIndexed { i, item ->
+            val metadata = if (i == index && previewNote != null) {
+                item.mediaMetadata.buildUpon().setSubtitle(previewNote).build()
+            } else {
+                item.mediaMetadata
+            }
             MediaItemData.Builder("${item.mediaId}#$i")
                 .setMediaItem(item)
+                .setMediaMetadata(metadata)
                 .setDurationUs(item.mediaMetadata.durationMs?.let { it * 1000 } ?: C.TIME_UNSET)
                 .setIsSeekable(true)
                 .build()
@@ -164,6 +175,7 @@ class TidalSessionPlayer(
     override fun handleRelease(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     private fun loadCurrent() {
+        previewNote = null
         ended = false
         error = null
         engineState = PlaybackState.STALLED
@@ -209,6 +221,14 @@ class TidalSessionPlayer(
                 }
                 if (found >= 0) index = found
                 ended = false
+                val ctx = event.playbackContext as? PlaybackContext.Track
+                Log.i(TAG, "now playing ${ctx?.productId}: ${ctx?.assetPresentation}, preview=${ctx?.previewReason}, ${ctx?.audioQuality} ${ctx?.audioCodec}")
+                previewNote = when (ctx?.previewReason) {
+                    null -> null
+                    PreviewReason.HIGHER_ACCESS_TIER -> "Preview only: TIDAL limits third-party apps"
+                    PreviewReason.SUBSCRIPTION -> "Preview only: needs a TIDAL subscription"
+                    PreviewReason.PURCHASE -> "Preview only: needs purchase"
+                }
                 // The engine has moved its "next" into "current": queue the one after.
                 nextQueuedId = null
                 queueNext()

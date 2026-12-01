@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,14 +19,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import java.text.DateFormat
+import java.util.Date
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
@@ -111,8 +119,12 @@ private fun AppNavigation(vm: MainViewModel) {
             )
         }
         composable(Routes.PLAYER) {
+            val volume by vm.volume.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.refreshVolume() }
             NowPlayingScreen(
                 nowPlaying = nowPlaying,
+                volume = volume,
+                onVolume = vm::changeVolume,
                 onPlayPause = vm::togglePlayPause,
                 onNext = vm::next,
                 onPrevious = vm::previous,
@@ -143,7 +155,7 @@ private fun HomeScreen(
     when (state) {
         UiState.SignedOut -> Message(
             title = "Tidal Wear",
-            body = "Sign in with TIDAL on your phone.",
+            body = "Sign in with TIDAL on your phone.\n$VERSION_LABEL",
             action = "Sign in" to onSignIn,
         )
         UiState.WaitingForPhone -> Message(
@@ -221,6 +233,14 @@ private fun AlbumList(
                     colors = ChipDefaults.secondaryChipColors(),
                 )
             }
+            item {
+                Text(
+                    VERSION_LABEL,
+                    style = MaterialTheme.typography.caption3,
+                    color = MaterialTheme.colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -276,13 +296,29 @@ private fun AlbumScreen(
 @Composable
 private fun NowPlayingScreen(
     nowPlaying: NowPlaying,
+    volume: Volume,
+    onVolume: (Int) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
 ) {
+    // Turning the crown changes the volume on this screen.
+    val focus = remember { FocusRequester() }
+    val crown = remember { floatArrayOf(0f) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     Scaffold(timeText = { TimeText() }) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+                .onRotaryScrollEvent { e ->
+                    crown[0] += e.verticalScrollPixels
+                    if (crown[0] > CROWN_STEP_PX) { onVolume(+1); crown[0] = 0f }
+                    if (crown[0] < -CROWN_STEP_PX) { onVolume(-1); crown[0] = 0f }
+                    true
+                }
+                .focusRequester(focus)
+                .focusable(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -301,6 +337,15 @@ private fun NowPlayingScreen(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (nowPlaying.note != null && nowPlaying.error == null) {
+                Text(
+                    nowPlaying.note,
+                    style = MaterialTheme.typography.caption3,
+                    color = Color(0xFFFFB74D),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
+            }
             Row(
                 modifier = Modifier.padding(top = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -328,9 +373,31 @@ private fun NowPlayingScreen(
                     colors = ButtonDefaults.secondaryButtonColors(),
                 ) { Icon(PlayerIcons.Next, contentDescription = "Next") }
             }
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { onVolume(-1) },
+                    modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                ) { Text("-") }
+                Text(
+                    "Vol ${volume.level * 100 / volume.max}%",
+                    style = MaterialTheme.typography.caption2,
+                )
+                Button(
+                    onClick = { onVolume(+1) },
+                    modifier = Modifier.size(ButtonDefaults.ExtraSmallButtonSize),
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                ) { Text("+") }
+            }
         }
     }
 }
+
+private const val CROWN_STEP_PX = 40f
 
 @Composable
 private fun OutputScreen(onContinue: () -> Unit) {
@@ -385,6 +452,13 @@ private fun Message(
             }
         }
     }
+}
+
+/** For example "v0.2.2, build 14, 12/1/26 5:40 PM" (build time in the watch's time zone). */
+private val VERSION_LABEL: String by lazy {
+    val time = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        .format(Date(BuildConfig.BUILD_TIME_MS))
+    "v${BuildConfig.VERSION_NAME}, build ${BuildConfig.BUILD_NUMBER}, $time"
 }
 
 private fun formatDuration(ms: Long): String {

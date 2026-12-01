@@ -39,12 +39,26 @@ if not defined GH (
 rem --- Find the newest successful build ---
 echo Looking for the newest successful build...
 set "RUN="
-for /f "usebackq delims=" %%i in (`""%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId --jq ".[0].databaseId""`) do set "RUN=%%i"
+set "RUNNUM="
+set "CREATED="
+for /f "usebackq tokens=1-3" %%a in (`""%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId,number,createdAt --template "{{range .}}{{.databaseId}} {{.number}} {{.createdAt}}{{end}}""`) do (
+    set "RUN=%%a"
+    set "RUNNUM=%%b"
+    set "CREATED=%%c"
+)
 if not defined RUN (
     echo No successful build found. Are you signed in? Try: gh auth login
     goto :fail
 )
-echo Build run: %RUN%
+set "TITLE="
+for /f "usebackq delims=" %%t in (`""%GH%" run view %RUN% -R %REPO% --json displayTitle --template "{{.displayTitle}}""`) do if not defined TITLE set "TITLE=%%t"
+set "LOCALTIME=%CREATED%"
+for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "([datetime]'%CREATED%').ToString('ddd MMM d, yyyy h:mm tt')"`) do set "LOCALTIME=%%t"
+echo.
+echo   Build:   #%RUNNUM%
+echo   Built:   %LOCALTIME%
+echo   Change:  !TITLE!
+echo.
 
 rem --- Download the APK ---
 if exist "%WORK%" rmdir /s /q "%WORK%"
@@ -64,6 +78,16 @@ echo Downloaded: %APK%
 rem --- Watch address (remembered between runs) ---
 set "ADDR="
 if exist "%CFG%" set /p ADDR=<"%CFG%"
+if defined ADDR (
+    echo Checking the last watch address !ADDR! ...
+    "%ADB%" connect !ADDR! > "%WORK%\connect.txt" 2>&1
+    findstr /i /c:"connected to" "%WORK%\connect.txt" >nul
+    if not errorlevel 1 (
+        echo Still connected to !ADDR!.
+        goto :install
+    )
+    echo Not reachable at !ADDR! any more.
+)
 echo.
 echo On the watch: Settings ^> Developer options ^> Wireless debugging.
 echo Use the IP address and port shown there (the port changes now and then).
@@ -97,7 +121,9 @@ if errorlevel 1 (
     )
     goto :fail
 )
+> "%CFG%" echo !ADDR!
 
+:install
 rem --- Install ---
 echo Installing...
 "%ADB%" -s !ADDR! install -r "%APK%" > "%WORK%\install.txt" 2>&1
@@ -122,7 +148,7 @@ goto :fail
 
 :done
 echo.
-echo Done. Tidal Wear is updated on the watch.
+echo Done. Tidal Wear build #%RUNNUM% is installed on the watch.
 pause
 exit /b 0
 

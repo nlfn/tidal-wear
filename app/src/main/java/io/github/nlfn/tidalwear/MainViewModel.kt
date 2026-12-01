@@ -2,6 +2,7 @@ package io.github.nlfn.tidalwear
 
 import android.app.Application
 import android.content.ComponentName
+import android.media.AudioManager
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.lifecycle.AndroidViewModel
@@ -38,7 +39,10 @@ data class NowPlaying(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val error: String? = null,
+    val note: String? = null,
 )
+
+data class Volume(val level: Int = 0, val max: Int = 1)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val tidal = app as TidalWearApp
@@ -57,6 +61,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _nowPlaying = MutableStateFlow(NowPlaying())
     val nowPlaying: StateFlow<NowPlaying> = _nowPlaying
+
+    private val audio = app.getSystemService(AudioManager::class.java) as AudioManager
+    private val _volume = MutableStateFlow(Volume())
+    val volume: StateFlow<Volume> = _volume
 
     /** A play request held while we ask the user to connect headphones. */
     private var pendingPlay: (() -> Unit)? = null
@@ -180,6 +188,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pendingPlay = null
     }
 
+    fun refreshVolume() {
+        _volume.value = Volume(
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+            audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
+        )
+    }
+
+    /** [direction] +1 louder, -1 quieter. */
+    fun changeVolume(direction: Int) {
+        audio.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            if (direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            0,
+        )
+        refreshVolume()
+    }
+
     fun togglePlayPause() = withController { if (it.isPlaying || it.playWhenReady) it.pause() else it.play() }
     fun next() = withController { it.seekToNext() }
     fun previous() = withController { it.seekToPrevious() }
@@ -199,6 +224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             isPlaying = p.playWhenReady && p.playbackState != Player.STATE_ENDED,
             isBuffering = p.playbackState == Player.STATE_BUFFERING,
             error = p.playerError?.message,
+            note = md.subtitle?.toString(),
         )
     }
 
