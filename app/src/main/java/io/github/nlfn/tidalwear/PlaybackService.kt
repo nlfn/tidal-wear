@@ -50,7 +50,7 @@ class PlaybackService : MediaSessionService() {
             credentialsProvider = app.credentials,
             eventSender = eventSender,
             okHttpClient = app.http,
-            isDebuggable = BuildConfig.DEBUG,
+            isDebuggable = true, // verbose SDK logs while we get playback working
             version = version,
         )
         tidalPlayer = player

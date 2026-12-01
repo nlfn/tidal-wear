@@ -13,7 +13,7 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val appVersionName = "0.2.0"
+val appVersionName = "0.2.1"
 
 val tidalClientId: String =
     (localProps.getProperty("TIDAL_CLIENT_ID") ?: System.getenv("TIDAL_CLIENT_ID") ?: "").trim()
@@ -26,7 +26,7 @@ android {
         applicationId = "io.github.nlfn.tidalwear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = appVersionName
         buildConfigField("String", "TIDAL_CLIENT_ID", "\"$tidalClientId\"")
     }

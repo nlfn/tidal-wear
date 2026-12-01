@@ -1,5 +1,6 @@
 package io.github.nlfn.tidalwear
 
+import android.util.Log
 import com.tidal.sdk.auth.CredentialsProvider
 import com.tidal.sdk.auth.model.AuthResult
 import com.tidal.sdk.auth.model.Credentials
@@ -23,7 +24,9 @@ class TidalCredentialsProvider(
     override suspend fun getCredentials(apiErrorSubStatus: String?): AuthResult<Credentials> =
         try {
             // A sub-status means the API rejected the current token: get a fresh one.
+            if (apiErrorSubStatus != null) Log.w(TAG, "player asked for new token, subStatus=$apiErrorSubStatus")
             val token = auth.validAccessToken(forceRefresh = apiErrorSubStatus != null)
+            Log.i(TAG, "credentials: user=${tokens.userId != null}, scopes=${tokens.grantedScopes}")
             AuthResult.Success(
                 Credentials(
                     clientId = BuildConfig.TIDAL_CLIENT_ID,
@@ -36,10 +39,15 @@ class TidalCredentialsProvider(
                 )
             )
         } catch (e: Exception) {
+            Log.e(TAG, "credentials failed", e)
             AuthResult.Failure(RetryableError(code = "tidal-wear-auth", throwable = e))
         }
 
     override fun isUserLoggedIn(): Boolean = tokens.isSignedIn
+
+    private companion object {
+        const val TAG = "TidalWear"
+    }
 
     private fun scopeSet(scopes: String): Set<String> =
         scopes.split(' ', ',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()

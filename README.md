@@ -101,6 +101,9 @@ adb install tidal-wear-0.2.0-debug.apk
 
 ## Troubleshooting
 
+To send a log, double-click `tools\collect-log.cmd`, tap Play on the watch when it says so, and upload the file it saves on your Desktop.
+
+
 - **"Phone login failed: the phone is not connected"**: the watch must be paired with your phone and the phone must be reachable over Bluetooth or Wi-Fi.
 - **TIDAL shows an error about the redirect URI**: check the redirect URI in the dashboard matches the one above exactly, with no trailing slash.
 - **"invalid_scope"**: enable `user.read`, `collection.read` and `playback` for the app in the dashboard.

@@ -1,6 +1,7 @@
 package io.github.nlfn.tidalwear
 
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,6 +11,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.tidal.sdk.player.common.model.AudioQuality
 import com.tidal.sdk.player.common.model.MediaProduct
 import com.tidal.sdk.player.common.model.ProductType
 import com.tidal.sdk.player.playbackengine.PlaybackEngine
@@ -42,8 +44,14 @@ class TidalSessionPlayer(
     private var nextQueuedId: String? = null
 
     init {
+        // AAC 320 is plenty for a watch and much lighter on Wi-Fi/LTE and battery than FLAC.
+        engine.streamingWifiAudioQuality = AudioQuality.HIGH
+        engine.streamingCellularAudioQuality = AudioQuality.HIGH
         scope.launch(Dispatchers.Main) {
-            engine.events.collect { onEngineEvent(it) }
+            engine.events.collect {
+                Log.i(TAG, "engine event: $it")
+                onEngineEvent(it)
+            }
         }
     }
 
@@ -102,6 +110,7 @@ class TidalSessionPlayer(
         startIndex: Int,
         startPositionMs: Long,
     ): ListenableFuture<*> {
+        Log.i(TAG, "setMediaItems: ${mediaItems.size} items, start=$startIndex")
         queue = mediaItems.toList()
         index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, maxOf(0, queue.lastIndex))
         if (queue.isEmpty()) {
@@ -117,6 +126,7 @@ class TidalSessionPlayer(
     override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        Log.i(TAG, "setPlayWhenReady($playWhenReady), engine=${engine.playbackState}")
         this.playWhenReady = playWhenReady
         if (queue.isNotEmpty()) {
             if (playWhenReady) {
@@ -130,6 +140,7 @@ class TidalSessionPlayer(
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        Log.i(TAG, "seek(index=$mediaItemIndex, pos=$positionMs)")
         if (queue.isEmpty()) return Futures.immediateVoidFuture()
         val target = if (mediaItemIndex == C.INDEX_UNSET) index else mediaItemIndex.coerceIn(0, queue.lastIndex)
         when {
@@ -156,6 +167,7 @@ class TidalSessionPlayer(
         ended = false
         error = null
         engineState = PlaybackState.STALLED
+        Log.i(TAG, "load track ${queue[index].mediaId} (index $index)")
         engine.load(product(index))
         queueNext()
     }
@@ -208,6 +220,7 @@ class TidalSessionPlayer(
                 }
             }
             is Event.Error -> {
+                Log.e(TAG, "playback error ${event.errorCode}", event)
                 playWhenReady = false
                 error = PlaybackException(describe(event), event, PlaybackException.ERROR_CODE_REMOTE_ERROR)
             }
@@ -229,5 +242,6 @@ class TidalSessionPlayer(
 
     companion object {
         const val EXTRA_ALBUM_ID = "albumId"
+        const val TAG = "TidalWear"
     }
 }
