@@ -41,17 +41,20 @@ echo Looking for the newest successful build...
 set "RUN="
 set "RUNNUM="
 set "CREATED="
-for /f "usebackq tokens=1-3" %%a in (`""%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId,number,createdAt --template "{{range .}}{{.databaseId}} {{.number}} {{.createdAt}}{{end}}""`) do (
-    set "RUN=%%a"
-    set "RUNNUM=%%b"
-    set "CREATED=%%c"
+set "TITLE="
+set /a N=0
+rem One value per line (jq keeps the big run id as a plain integer).
+for /f "usebackq delims=" %%a in (`""%GH%" run list -R %REPO% --workflow build.yml --branch main --status success --limit 1 --json databaseId,number,createdAt,displayTitle --jq ".[0].databaseId,.[0].number,.[0].createdAt,.[0].displayTitle""`) do (
+    set /a N+=1
+    if !N!==1 set "RUN=%%a"
+    if !N!==2 set "RUNNUM=%%a"
+    if !N!==3 set "CREATED=%%a"
+    if !N!==4 set "TITLE=%%a"
 )
 if not defined RUN (
     echo No successful build found. Are you signed in? Try: gh auth login
     goto :fail
 )
-set "TITLE="
-for /f "usebackq delims=" %%t in (`""%GH%" run view %RUN% -R %REPO% --json displayTitle --template "{{.displayTitle}}""`) do if not defined TITLE set "TITLE=%%t"
 set "LOCALTIME=%CREATED%"
 for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "([datetime]'%CREATED%').ToString('ddd MMM d, yyyy h:mm tt')"`) do set "LOCALTIME=%%t"
 echo.
