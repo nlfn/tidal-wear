@@ -60,6 +60,10 @@ class TidalAuth(
             .setCodeChallenge(CodeChallenge(verifier))
             .build()
 
+        // Use exactly the redirect_uri RemoteAuthClient put in the request.
+        val redirectUri = request.requestUrl.getQueryParameter("redirect_uri")
+            ?: "https://wear.googleapis.com/3p_auth/${context.packageName}"
+
         val responseUrl = requestOnPhone(request)
         val error = responseUrl.getQueryParameter("error")
         if (error != null) {
@@ -77,7 +81,7 @@ class TidalAuth(
                 .add("grant_type", "authorization_code")
                 .add("client_id", clientId)
                 .add("code", code)
-                .add("redirect_uri", request.redirectUrl)
+                .add("redirect_uri", redirectUri)
                 .add("code_verifier", verifier.value)
                 .build()
         )
