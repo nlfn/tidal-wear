@@ -38,7 +38,7 @@ Without the secret the build still passes, but the app will say no client ID was
 
 1. Open the **Actions** tab and click the latest green **Build debug APK** run.
 2. Under **Artifacts**, download `tidal-wear-debug-apk`.
-3. Unzip it. Inside is `app-debug.apk`.
+3. Unzip it. Inside is `tidal-wear-0.1.0-debug.apk` (the number is the app version).
 
 ## 4. Install on the Pixel Watch with adb
 
@@ -62,7 +62,7 @@ Enter the 6-digit code. Then use the IP:port shown on the main **Wireless debugg
 ```
 adb connect 192.168.1.50:37099
 adb devices
-adb install -r app-debug.apk
+adb install -r tidal-wear-0.1.0-debug.apk
 ```
 
 The app appears on the watch as **Tidal Wear**.
@@ -71,7 +71,7 @@ If install fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the new APK was sign
 
 ```
 adb uninstall io.github.nlfn.tidalwear
-adb install app-debug.apk
+adb install tidal-wear-0.1.0-debug.apk
 ```
 
 ## Building locally (optional)

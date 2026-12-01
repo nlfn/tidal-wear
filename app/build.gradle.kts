@@ -12,6 +12,8 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+val appVersionName = "0.1.0"
+
 val tidalClientId: String =
     (localProps.getProperty("TIDAL_CLIENT_ID") ?: System.getenv("TIDAL_CLIENT_ID") ?: "").trim()
 
@@ -24,7 +26,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = appVersionName
         buildConfigField("String", "TIDAL_CLIENT_ID", "\"$tidalClientId\"")
     }
 
@@ -45,6 +47,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// APK file names: tidal-wear-<version>-debug.apk / tidal-wear-<version>-release.apk
+base {
+    archivesName.set("tidal-wear-$appVersionName")
 }
 
 dependencies {
