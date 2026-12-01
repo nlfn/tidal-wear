@@ -1,0 +1,17 @@
+# Secrets: never commit
+local.properties
+*.jks
+*.keystore
+
+# Build output
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.DS_Store

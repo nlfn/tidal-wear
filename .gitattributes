@@ -1,0 +1,4 @@
+# Unix shell script must keep LF or it will not run on Linux/macOS/CI
+gradlew text eol=lf
+*.jar binary
+*.png binary
