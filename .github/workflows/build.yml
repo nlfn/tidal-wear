@@ -23,6 +23,9 @@ jobs:
         env:
           # Set this in GitHub: Settings > Secrets and variables > Actions
           TIDAL_CLIENT_ID: ${{ secrets.TIDAL_CLIENT_ID }}
+          # Optional: device client for the python-tidal style backend
+          TIDAL_DEVICE_CLIENT_ID: ${{ secrets.TIDAL_DEVICE_CLIENT_ID }}
+          TIDAL_DEVICE_CLIENT_SECRET: ${{ secrets.TIDAL_DEVICE_CLIENT_SECRET }}
         run: |
           if [ -z "$TIDAL_CLIENT_ID" ]; then
             echo "::warning::TIDAL_CLIENT_ID secret is not set. The APK will build but login will not work."

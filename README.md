@@ -2,7 +2,7 @@
 
 A small Wear OS client for TIDAL, built for the Pixel Watch. Written in Kotlin with Jetpack Compose for Wear OS.
 
-**What it does now (0.2.0):** sign in to TIDAL, see your 10 most recently favorited albums, open one, and play it (full tracks) on Bluetooth headphones with play/pause/next/previous. Playback keeps going with the screen off, and the watch's media controls and headphone buttons work.
+**What it does now (0.3.0):** sign in to TIDAL, see your 10 most recently favorited albums, open one, and play it (full tracks) on Bluetooth headphones with play/pause/next/previous. Playback keeps going with the screen off, and the watch's media controls and headphone buttons work.
 
 ## How login works
 
@@ -98,6 +98,25 @@ adb install tidal-wear-0.2.0-debug.apk
    ```
 
 3. Run `gradlew.bat assembleDebug`. The APK is in `app\build\outputs\apk\debug\`.
+
+## Experimental: python-tidal style playback (0.3.0)
+
+Version 0.3.0 adds a second playback engine, a Kotlin port of the approach used by [python-tidal](https://github.com/EbbLabs/python-tidal). Switch it on the watch under **Playback settings > Engine**. The original TIDAL SDK engine stays the default and is untouched, so you can switch back at any time.
+
+What the port does (Python cannot run on Wear OS, so the logic is rewritten in Kotlin, not embedded):
+
+- **Login** (`DeviceAuth.kt`, from `session.py`): TIDAL's device-code login. The watch shows a short code; enter it at link.tidal.com on your phone (or tap **Open on phone**). This is a second login, separate from the phone login used for browsing.
+- **Streams** (`TidalStreams.kt`, from `media.py`): calls `v1/tracks/{id}/playbackinfopostpaywall` and decodes the manifest. BTS manifests give a direct file URL; DASH (MPD) manifests are played by ExoPlayer from a `data:` URI. Encrypted streams are refused, as in python-tidal.
+- **Player** (`DirectPlayback.kt`): a plain ExoPlayer behind the same media session, so the watch's media controls, the notification and headphone buttons still work. Expired stream URLs are fetched again automatically.
+- **Quality**: AAC 96, AAC 320 (default) or FLAC 16-bit/44.1 kHz. Hi-res is not offered: python-tidal only gets it with its PKCE login, and it is heavy for a watch.
+
+Setup: this engine needs a TIDAL *device* client id and secret, which are not in this repo. Add them as GitHub Actions secrets `TIDAL_DEVICE_CLIENT_ID` and `TIDAL_DEVICE_CLIENT_SECRET` (or in `local.properties` for local builds). python-tidal ships a working pair in `tidalapi/session.py` (the `client_id` and `client_secret` in `Config`).
+
+Things to know:
+
+- This uses TIDAL's private API, as python-tidal does. TIDAL does not support it, it can stop working without notice, and using it may break TIDAL's terms of use. Use it only with your own paid account.
+- Plays made with this engine are not reported to TIDAL (the SDK engine reports them).
+- python-tidal is LGPL-3.0. This code is an independent rewrite in Kotlin of its request flow, with no python-tidal code included or linked, but if you publish the app, credit python-tidal and keep the LGPL in mind.
 
 ## Troubleshooting
 

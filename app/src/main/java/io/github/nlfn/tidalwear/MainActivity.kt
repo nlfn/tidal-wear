@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
@@ -84,6 +85,8 @@ private object Routes {
     const val ALBUM = "album/{id}"
     const val PLAYER = "player"
     const val OUTPUT = "output"
+    const val SETTINGS = "settings"
+    const val DEVICE_LOGIN = "device_login"
     fun album(id: String) = "album/$id"
 }
 
@@ -103,6 +106,7 @@ private fun AppNavigation(vm: MainViewModel) {
                 onSignOut = vm::signOut,
                 onOpenAlbum = { nav.navigate(Routes.album(it.id)) },
                 onOpenPlayer = { nav.navigate(Routes.PLAYER) },
+                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
             )
         }
         composable(Routes.ALBUM) { entry ->
@@ -113,8 +117,11 @@ private fun AppNavigation(vm: MainViewModel) {
                 state = tracks,
                 onRetry = { vm.loadTracks(albumId, force = true) },
                 onPlay = { album, list, index ->
-                    if (vm.playAlbum(album, list, index)) nav.navigate(Routes.PLAYER)
-                    else nav.navigate(Routes.OUTPUT)
+                    when (vm.playAlbum(album, list, index)) {
+                        PlayResult.STARTED -> nav.navigate(Routes.PLAYER)
+                        PlayResult.NEED_HEADPHONES -> nav.navigate(Routes.OUTPUT)
+                        PlayResult.NEED_DEVICE_LOGIN -> nav.navigate(Routes.DEVICE_LOGIN)
+                    }
                 },
             )
         }
@@ -129,6 +136,23 @@ private fun AppNavigation(vm: MainViewModel) {
                 onNext = vm::next,
                 onPrevious = vm::previous,
             )
+        }
+        composable(Routes.SETTINGS) {
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            SettingsScreen(
+                settings = settings,
+                onBackend = vm::setBackend,
+                onCycleQuality = vm::cycleQuality,
+                onDeviceSignIn = { nav.navigate(Routes.DEVICE_LOGIN) },
+                onDeviceSignOut = vm::deviceSignOut,
+            )
+        }
+        composable(Routes.DEVICE_LOGIN) {
+            val login by vm.deviceLogin.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.startDeviceLogin() }
+            DisposableEffect(Unit) { onDispose { vm.cancelDeviceLogin() } }
+            LaunchedEffect(login) { if (login is DeviceLoginState.Done) nav.popBackStack() }
+            DeviceLoginScreen(state = login, onRetry = vm::startDeviceLogin)
         }
         composable(Routes.OUTPUT) {
             OutputScreen(
@@ -151,6 +175,7 @@ private fun HomeScreen(
     onSignOut: () -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     when (state) {
         UiState.SignedOut -> Message(
@@ -169,7 +194,7 @@ private fun HomeScreen(
             body = state.message,
             action = if (state.canRetry) "Retry" to onRetry else "Sign in" to onSignIn,
         )
-        is UiState.Albums -> AlbumList(state.albums, nowPlaying, onOpenAlbum, onOpenPlayer, onRetry, onSignOut)
+        is UiState.Albums -> AlbumList(state.albums, nowPlaying, onOpenAlbum, onOpenPlayer, onRetry, onSignOut, onOpenSettings)
     }
 }
 
@@ -181,6 +206,7 @@ private fun AlbumList(
     onOpenPlayer: () -> Unit,
     onRefresh: () -> Unit,
     onSignOut: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val listState = rememberScalingLazyListState()
     Scaffold(
@@ -226,6 +252,13 @@ private fun AlbumList(
                 )
             }
             item { CompactChip(onClick = onRefresh, label = { Text("Refresh") }) }
+            item {
+                CompactChip(
+                    onClick = onOpenSettings,
+                    label = { Text("Playback settings") },
+                    colors = ChipDefaults.secondaryChipColors(),
+                )
+            }
             item {
                 CompactChip(
                     onClick = onSignOut,
@@ -398,6 +431,113 @@ private fun NowPlayingScreen(
 }
 
 private const val CROWN_STEP_PX = 40f
+
+@Composable
+private fun SettingsScreen(
+    settings: PlaybackSettings,
+    onBackend: (PlaybackBackend) -> Unit,
+    onCycleQuality: () -> Unit,
+    onDeviceSignIn: () -> Unit,
+    onDeviceSignOut: () -> Unit,
+) {
+    val listState = rememberScalingLazyListState()
+    val direct = settings.backend == PlaybackBackend.DIRECT
+    Scaffold(
+        timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
+    ) {
+        ScalingLazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+            item { ListHeader { Text("Playback") } }
+            item {
+                Chip(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onBackend(if (direct) PlaybackBackend.OFFICIAL_SDK else PlaybackBackend.DIRECT)
+                    },
+                    label = { Text("Engine") },
+                    secondaryLabel = { Text(settings.backend.label, maxLines = 1) },
+                )
+            }
+            if (direct) {
+                item {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onCycleQuality,
+                        colors = ChipDefaults.secondaryChipColors(),
+                        label = { Text("Quality") },
+                        secondaryLabel = { Text(settings.quality.label, maxLines = 1) },
+                    )
+                }
+                item {
+                    if (!settings.deviceConfigured) {
+                        Text(
+                            "This build has no device client id. See the README.",
+                            style = MaterialTheme.typography.caption2,
+                            color = MaterialTheme.colors.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                        )
+                    } else if (settings.deviceSignedIn) {
+                        Chip(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onDeviceSignOut,
+                            colors = ChipDefaults.secondaryChipColors(),
+                            label = { Text("Direct login") },
+                            secondaryLabel = { Text("Signed in. Tap to sign out", maxLines = 1) },
+                        )
+                    } else {
+                        Chip(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onDeviceSignIn,
+                            label = { Text("Direct login") },
+                            secondaryLabel = { Text("Sign in with a code", maxLines = 1) },
+                        )
+                    }
+                }
+                item {
+                    Text(
+                        "Unofficial TIDAL API, as used by python-tidal. Plays are not reported to TIDAL.",
+                        style = MaterialTheme.typography.caption3,
+                        color = MaterialTheme.colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceLoginScreen(state: DeviceLoginState, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    when (state) {
+        DeviceLoginState.Idle, DeviceLoginState.Starting, DeviceLoginState.Done ->
+            Message(title = "Direct login", body = "Asking TIDAL for a code...", showSpinner = true)
+        is DeviceLoginState.Error -> Message(title = "Login failed", body = state.message, action = "Try again" to onRetry)
+        is DeviceLoginState.ShowCode -> Scaffold(timeText = { TimeText() }) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    "On your phone, go to ${state.link.verificationUri}",
+                    style = MaterialTheme.typography.caption2,
+                    textAlign = TextAlign.Center,
+                )
+                Text(state.link.userCode, style = MaterialTheme.typography.title1, textAlign = TextAlign.Center)
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (state.link.verificationUriComplete.isNotEmpty()) {
+                    CompactChip(
+                        onClick = { RemoteLink.openOnPhone(context, state.link.verificationUriComplete) },
+                        label = { Text("Open on phone") },
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun OutputScreen(onContinue: () -> Unit) {

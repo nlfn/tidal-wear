@@ -13,10 +13,16 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val appVersionName = "0.2.2"
+val appVersionName = "0.3.0"
 
 val tidalClientId: String =
     (localProps.getProperty("TIDAL_CLIENT_ID") ?: System.getenv("TIDAL_CLIENT_ID") ?: "").trim()
+
+// Device client for the python-tidal style backend (DeviceAuth). Same sources as above.
+// Not committed: put them in local.properties or the matching GitHub Actions secrets.
+fun secretProp(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
+val tidalDeviceClientId = secretProp("TIDAL_DEVICE_CLIENT_ID")
+val tidalDeviceClientSecret = secretProp("TIDAL_DEVICE_CLIENT_SECRET")
 
 android {
     namespace = "io.github.nlfn.tidalwear"
@@ -26,9 +32,11 @@ android {
         applicationId = "io.github.nlfn.tidalwear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = appVersionName
         buildConfigField("String", "TIDAL_CLIENT_ID", "\"$tidalClientId\"")
+        buildConfigField("String", "TIDAL_DEVICE_CLIENT_ID", "\"$tidalDeviceClientId\"")
+        buildConfigField("String", "TIDAL_DEVICE_CLIENT_SECRET", "\"$tidalDeviceClientSecret\"")
         // Shown on the watch so you can tell which build is installed.
         // GITHUB_RUN_NUMBER is the "#N" of the Actions run; local builds say "local".
         buildConfigField("String", "BUILD_NUMBER", "\"${System.getenv("GITHUB_RUN_NUMBER") ?: "local"}\"")
@@ -88,6 +96,11 @@ dependencies {
     // TIDAL Player SDK (full-length playback with a user login) and the media session around it
     implementation("com.tidal.sdk:player:0.0.78")
     implementation("androidx.media3:media3-session:1.5.0")
+    // Plain ExoPlayer for the python-tidal style backend (same version the SDK uses)
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.0")
+    implementation("androidx.wear:wear-remote-interactions:1.0.0")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.1")

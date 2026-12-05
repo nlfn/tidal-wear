@@ -17,6 +17,11 @@ class TidalWearApp : Application() {
     val api: TidalApi by lazy { TidalApi(auth, http) }
     val credentials: TidalCredentialsProvider by lazy { TidalCredentialsProvider(auth, tokens) }
 
+    // python-tidal style playback (see DeviceAuth, TidalStreams, DirectPlayback)
+    val playbackPrefs: PlaybackPrefs by lazy { PlaybackPrefs(this) }
+    val deviceAuth: DeviceAuth by lazy { DeviceAuth(this, http) }
+    val streams: TidalStreams by lazy { TidalStreams(deviceAuth, http) }
+
     override fun onCreate() {
         super.onCreate()
         // Logins from an older version lack newer scopes (like "playback"): ask for a fresh login.

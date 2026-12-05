@@ -13,6 +13,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -44,11 +46,31 @@ data class NowPlaying(
 
 data class Volume(val level: Int = 0, val max: Int = 1)
 
+data class PlaybackSettings(
+    val backend: PlaybackBackend = PlaybackBackend.OFFICIAL_SDK,
+    val quality: StreamQuality = StreamQuality.HIGH,
+    val deviceSignedIn: Boolean = false,
+    val deviceConfigured: Boolean = false,
+)
+
+/** The link.tidal.com code login used by the python-tidal style backend. */
+sealed interface DeviceLoginState {
+    data object Idle : DeviceLoginState
+    data object Starting : DeviceLoginState
+    data class ShowCode(val link: DeviceAuth.LinkLogin) : DeviceLoginState
+    data object Done : DeviceLoginState
+    data class Error(val message: String) : DeviceLoginState
+}
+
+enum class PlayResult { STARTED, NEED_HEADPHONES, NEED_DEVICE_LOGIN }
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val tidal = app as TidalWearApp
     private val tokens = tidal.tokens
     private val auth = tidal.auth
     private val api = tidal.api
+    private val playbackPrefs = tidal.playbackPrefs
+    private val deviceAuth = tidal.deviceAuth
 
     private val _state = MutableStateFlow<UiState>(
         if (tokens.isSignedIn) UiState.Loading else UiState.SignedOut
@@ -65,6 +87,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val audio = app.getSystemService(AudioManager::class.java) as AudioManager
     private val _volume = MutableStateFlow(Volume())
     val volume: StateFlow<Volume> = _volume
+
+    private val _settings = MutableStateFlow(currentSettings())
+    val settings: StateFlow<PlaybackSettings> = _settings
+
+    private val _deviceLogin = MutableStateFlow<DeviceLoginState>(DeviceLoginState.Idle)
+    val deviceLogin: StateFlow<DeviceLoginState> = _deviceLogin
+    private var deviceLoginJob: Job? = null
 
     /** A play request held while we ask the user to connect headphones. */
     private var pendingPlay: (() -> Unit)? = null
@@ -129,6 +158,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun album(id: String): Album? = (state.value as? UiState.Albums)?.albums?.firstOrNull { it.id == id }
 
+    // ---- Playback settings and the python-tidal style login ----
+
+    private fun currentSettings() = PlaybackSettings(
+        backend = playbackPrefs.backend,
+        quality = playbackPrefs.quality,
+        deviceSignedIn = deviceAuth.isSignedIn,
+        deviceConfigured = deviceAuth.isConfigured,
+    )
+
+    /** Switches backend. The playback service swaps its player when this setting changes. */
+    fun setBackend(backend: PlaybackBackend) {
+        playbackPrefs.backend = backend
+        _settings.value = currentSettings()
+    }
+
+    fun cycleQuality() {
+        val all = StreamQuality.entries
+        playbackPrefs.quality = all[(playbackPrefs.quality.ordinal + 1) % all.size]
+        _settings.value = currentSettings()
+    }
+
+    fun startDeviceLogin() {
+        deviceLoginJob?.cancel()
+        _deviceLogin.value = DeviceLoginState.Starting
+        deviceLoginJob = viewModelScope.launch {
+            _deviceLogin.value = try {
+                val link = deviceAuth.startLogin()
+                _deviceLogin.value = DeviceLoginState.ShowCode(link)
+                deviceAuth.awaitLogin(link)
+                DeviceLoginState.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DeviceLoginState.Error(e.message ?: "Login failed.")
+            }
+            _settings.value = currentSettings()
+        }
+    }
+
+    fun cancelDeviceLogin() {
+        deviceLoginJob?.cancel()
+        deviceLoginJob = null
+        _deviceLogin.value = DeviceLoginState.Idle
+    }
+
+    fun deviceSignOut() {
+        if (playbackPrefs.backend == PlaybackBackend.DIRECT) withController { it.clearMediaItems() }
+        deviceAuth.signOut()
+        _settings.value = currentSettings()
+    }
+
     // ---- Album tracks ----
 
     fun loadTracks(albumId: String, force: Boolean = false) {
@@ -148,10 +228,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Playback ----
 
     /**
-     * Starts playing [tracks] from [startIndex]. Returns false if no Bluetooth
-     * output is connected; the request is then held until [resumePendingPlay].
+     * Starts playing [tracks] from [startIndex]. If no Bluetooth output is
+     * connected the request is held until [resumePendingPlay]. The direct backend
+     * needs its own login first.
      */
-    fun playAlbum(album: Album, tracks: List<Track>, startIndex: Int): Boolean {
+    fun playAlbum(album: Album, tracks: List<Track>, startIndex: Int): PlayResult {
+        if (playbackPrefs.backend == PlaybackBackend.DIRECT && !deviceAuth.isSignedIn) {
+            return PlayResult.NEED_DEVICE_LOGIN
+        }
         val action = {
             val items = tracks.map { t ->
                 MediaItem.Builder()
@@ -176,10 +260,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!AudioOutput.hasBluetoothOutput(getApplication())) {
             pendingPlay = action
-            return false
+            return PlayResult.NEED_HEADPHONES
         }
         action()
-        return true
+        return PlayResult.STARTED
     }
 
     /** Runs the held play request (after headphones connect, or to use the watch speaker). */
